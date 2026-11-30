@@ -117,12 +117,12 @@ fn get_dictionary_path() -> PathBuf {
     const DB_FILENAME: &str = "wordset.db";
 
     // Are we in dev mode?
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            let dev_path = exe_dir.join("../../resources/database/").join(DB_FILENAME);
-            if dev_path.exists() {
-                return dev_path.canonicalize().unwrap_or(dev_path);
-            }
+    if let Ok(exe_path) = std::env::current_exe()
+        && let Some(exe_dir) = exe_path.parent()
+    {
+        let dev_path = exe_dir.join("../../resources/database/").join(DB_FILENAME);
+        if dev_path.exists() {
+            return dev_path.canonicalize().unwrap_or(dev_path);
         }
     }
 

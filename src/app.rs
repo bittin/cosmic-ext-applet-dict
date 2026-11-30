@@ -10,7 +10,7 @@ use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::cosmic_theme::Spacing;
 use cosmic::iced::Alignment::Center;
 use cosmic::iced::mouse;
-use cosmic::iced::{Length, Limits, Subscription, window::Id};
+use cosmic::iced::{Length, Limits, Subscription, event, keyboard, window::Id};
 use cosmic::prelude::*;
 use cosmic::theme;
 use cosmic::widget::{self, Space, about, about::About, column, container, row, scrollable};
@@ -20,6 +20,7 @@ const APP_LOGO: &[u8] = include_bytes!("../resources/icons/hicolor/scalable/apps
 const STAR_OUTLINE_ICON: &[u8] = include_bytes!("../resources/icons/star-outline-symbolic.svg");
 const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
+const POPUP_FOCUS_DELAY: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub struct AppModel {
@@ -39,9 +40,11 @@ pub enum Message {
     PopupClosed(Id),
     UpdateConfig(Config),
     SearchInput(String),
+    SearchActivateWith(String),
     Search,
     SearchDebounced(u64),
     SearchClear,
+    FocusSearch,
     Random,
     ChangeView(View),
     OpenUrl(String),
@@ -58,6 +61,46 @@ pub enum View {
     Bookmarks,
 }
 
+fn search_id() -> widget::Id {
+    widget::Id::new("search")
+}
+
+fn open_popup() -> Task<cosmic::Action<Message>> {
+    let focus = Task::perform(
+        async {
+            tokio::time::sleep(POPUP_FOCUS_DELAY).await;
+        },
+        |()| Message::FocusSearch,
+    )
+    .map(cosmic::Action::App);
+    let open = cosmic::surface::surface_task(cosmic::surface::action::app_popup(
+        |_| cosmic::surface::action::LiveSettings::default(),
+        |app: &mut AppModel| {
+            let new_id = Id::unique();
+            app.popup.replace(new_id);
+            let mut popup_settings = app.core.applet.get_popup_settings(
+                app.core.main_window_id().unwrap(),
+                new_id,
+                None,
+                None,
+                None,
+            );
+            popup_settings.positioner.size_limits = Limits::NONE
+                .max_width(372.0)
+                .min_width(300.0)
+                .min_height(200.0)
+                .max_height(1080.0);
+            popup_settings
+        },
+        None,
+    ));
+    Task::batch([open, focus])
+}
+
+fn focus_search() -> Task<cosmic::Action<Message>> {
+    widget::text_input::focus(search_id()).map(cosmic::Action::App)
+}
+
 impl AppModel {
     fn search(&mut self, limit: Option<u8>) {
         self.entries = if self.search_text.is_empty() {
@@ -65,6 +108,20 @@ impl AppModel {
         } else {
             search_words(&self.search_text, limit).unwrap_or_default()
         };
+    }
+
+    fn debounce_search(&mut self) -> Task<cosmic::Action<Message>> {
+        self.search_generation = self.search_generation.wrapping_add(1);
+        let generation = self.search_generation;
+
+        Task::perform(
+            async move {
+                tokio::time::sleep(SEARCH_DEBOUNCE).await;
+                generation
+            },
+            Message::SearchDebounced,
+        )
+        .map(cosmic::Action::App)
     }
 
     fn save_config(&self) {
@@ -98,11 +155,13 @@ impl cosmic::Application for AppModel {
         _flags: Self::Flags,
     ) -> (Self, Task<cosmic::Action<Self::Message>>) {
         let config = cosmic_config::Config::new(Self::APP_ID, Config::VERSION)
-            .map(|context| match Config::get_entry(&context) {
-                Ok(config) => config,
-                Err((_errors, config)) => config,
-            })
-            .unwrap_or_default();
+            .map_or_else(
+                |_| Config::default(),
+                |context| match Config::get_entry(&context) {
+                    Ok(config) => config,
+                    Err((_errors, config)) => config,
+                },
+            );
 
         let app = AppModel {
             core,
@@ -147,6 +206,20 @@ impl cosmic::Application for AppModel {
             self.core()
                 .watch_config::<Config>(Self::APP_ID)
                 .map(|update| Message::UpdateConfig(update.config)),
+            event::listen_with(|event, status, _id| match event {
+                cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Character(c),
+                    modifiers,
+                    ..
+                }) if status == event::Status::Ignored
+                    && !modifiers.control()
+                    && !modifiers.alt()
+                    && !modifiers.logo() =>
+                {
+                    Some(Message::SearchActivateWith(c.to_string()))
+                }
+                _ => None,
+            }),
         ])
     }
 
@@ -154,17 +227,12 @@ impl cosmic::Application for AppModel {
         match message {
             Message::SearchInput(query) => {
                 self.search_text = query;
-                self.search_generation = self.search_generation.wrapping_add(1);
-                let generation = self.search_generation;
-
-                return Task::perform(
-                    async move {
-                        tokio::time::sleep(SEARCH_DEBOUNCE).await;
-                        generation
-                    },
-                    Message::SearchDebounced,
-                )
-                .map(cosmic::Action::App);
+                return self.debounce_search();
+            }
+            Message::SearchActivateWith(query) => {
+                self.active_view = View::Main;
+                self.search_text = query;
+                return Task::batch([focus_search(), self.debounce_search()]);
             }
             Message::Search => {
                 self.search_generation = self.search_generation.wrapping_add(1);
@@ -180,6 +248,9 @@ impl cosmic::Application for AppModel {
                 self.search_text.clear();
                 self.entries.clear();
             }
+            Message::FocusSearch => {
+                return focus_search();
+            }
             Message::Random => {
                 self.entries = random_words(Some(1)).unwrap_or_default();
                 self.search_text = String::new();
@@ -192,27 +263,7 @@ impl cosmic::Application for AppModel {
                 return if let Some(p) = self.popup.take() {
                     cosmic::surface::surface_task(cosmic::surface::action::destroy_popup(p))
                 } else {
-                    cosmic::surface::surface_task(cosmic::surface::action::app_popup(
-                        |_| cosmic::surface::action::LiveSettings::default(),
-                        |app: &mut AppModel| {
-                            let new_id = Id::unique();
-                            app.popup.replace(new_id);
-                            let mut popup_settings = app.core.applet.get_popup_settings(
-                                app.core.main_window_id().unwrap(),
-                                new_id,
-                                None,
-                                None,
-                                None,
-                            );
-                            popup_settings.positioner.size_limits = Limits::NONE
-                                .max_width(372.0)
-                                .min_width(300.0)
-                                .min_height(200.0)
-                                .max_height(1080.0);
-                            popup_settings
-                        },
-                        None,
-                    ))
+                    open_popup()
                 };
             }
             Message::PopupClosed(id) => {
@@ -367,6 +418,7 @@ impl AppModel {
     fn search_bar(&self, spacing: &Spacing) -> Element<'_, Message> {
         container(row!(
             widget::search_input(fl!("search"), self.search_text.as_str())
+                .id(search_id())
                 .on_input(Message::SearchInput)
                 .on_submit(|_| Message::Search)
                 .on_clear(Message::SearchClear),
