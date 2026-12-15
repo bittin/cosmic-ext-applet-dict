@@ -14,3 +14,4 @@ NoDisplay=true
 X-CosmicApplet=true
 X-CosmicHoverPopup=Auto
 X-CosmicShrinkable=true
+X-OverflowPriority=10
