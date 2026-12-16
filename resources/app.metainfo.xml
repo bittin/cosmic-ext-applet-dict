@@ -66,14 +66,15 @@
     <id>com.system76.CosmicApplet</id>
   </provides>
   <releases>
-    <release version="0.4.1" date="2026-11-30">
+    <release version="0.4.4" date="2026-12-15">
       <url type="details">
-        https://github.com/cosmic-utils/cosmic-ext-applet-dict/releases/tag/v0.4.1
+        https://github.com/cosmic-utils/cosmic-ext-applet-dict/releases/tag/v0.4.4
       </url>
       <description>
-        <p>0.4.1</p>
+        <p>0.4.4</p>
         <ul>
             <li>Improved search box focusing and refocusing</li>
+            <li>Fixed overlapping with other applets</li>
         </ul>
         <p>0.4.0</p>
         <ul>
