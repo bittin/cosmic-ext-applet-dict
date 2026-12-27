@@ -66,22 +66,15 @@
     <id>com.system76.CosmicApplet</id>
   </provides>
   <releases>
-    <release version="0.4.4" date="2026-12-15">
+    <release version="0.5.0" date="2026-12-27">
       <url type="details">
-        https://github.com/cosmic-utils/cosmic-ext-applet-dict/releases/tag/v0.4.4
+        https://github.com/cosmic-utils/cosmic-ext-applet-dict/releases/tag/v0.5.0
       </url>
       <description>
-        <p>0.4.4</p>
+        <p>0.5.0</p>
         <ul>
-            <li>Improved search box focusing and refocusing</li>
-            <li>Fixed overlapping with other applets</li>
-        </ul>
-        <p>0.4.0</p>
-        <ul>
-            <li>Brand new design to bring it closer into line with cosmic standards (thank you, Kartik!)</li>
-            <li>Added a button to copy a word and its definition to your clipboard</li>
-            <li>Added a 'Bookmarks' function so you can save rude words for future use</li>
-            <li>Added Polish localisation (thank you, VandaLHJ!)</li>
+            <li>Added 'Did you mean?' suggestions when you get no search hits</li>
+            <li>Properly fixed the search box focusing this time!</li>
         </ul>
       </description>
     </release>
