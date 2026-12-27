@@ -6,6 +6,7 @@ bookmarks = Bookmarks
 contributors = Contributors
 copy-to-clipboard = Copy to clipboard
 delete = Delete
+did-you-mean = Did you mean:
 no-bookmarks = You have no bookmarks yet
 random = Random
 repository = Repository
