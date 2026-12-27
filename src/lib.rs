@@ -313,4 +313,3 @@ fn is_flatpak() -> bool {
 fn is_flatpak() -> bool {
     false
 }
-
