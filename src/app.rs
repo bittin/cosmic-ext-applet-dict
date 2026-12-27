@@ -20,7 +20,6 @@ const APP_LOGO: &[u8] = include_bytes!("../resources/icons/hicolor/scalable/apps
 const STAR_OUTLINE_ICON: &[u8] = include_bytes!("../resources/icons/star-outline-symbolic.svg");
 const REPOSITORY_URL: &str = env!("CARGO_PKG_REPOSITORY");
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
-const POPUP_FOCUS_DELAY: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub struct AppModel {
@@ -45,7 +44,9 @@ pub enum Message {
     Search,
     SearchDebounced(u64),
     SearchClear,
-    FocusSearch,
+    SearchFocus,
+    SearchUnfocus,
+    WindowOpened(Id),
     Random,
     ChangeView(View),
     OpenUrl(String),
@@ -67,14 +68,7 @@ fn search_id() -> widget::Id {
 }
 
 fn open_popup() -> Task<cosmic::Action<Message>> {
-    let focus = Task::perform(
-        async {
-            tokio::time::sleep(POPUP_FOCUS_DELAY).await;
-        },
-        |()| Message::FocusSearch,
-    )
-    .map(cosmic::Action::App);
-    let open = cosmic::surface::surface_task(cosmic::surface::action::app_popup(
+    cosmic::surface::surface_task(cosmic::surface::action::app_popup(
         |_| cosmic::surface::action::LiveSettings::default(),
         |app: &mut AppModel| {
             let new_id = Id::unique();
@@ -94,19 +88,18 @@ fn open_popup() -> Task<cosmic::Action<Message>> {
             popup_settings
         },
         None,
-    ));
-    Task::batch([open, focus])
+    ))
 }
 
 fn focus_search() -> Task<cosmic::Action<Message>> {
     widget::text_input::focus(search_id()).map(cosmic::Action::App)
 }
 
-fn focus_and_select_search() -> Task<cosmic::Action<Message>> {
-    Task::batch([
-        focus_search(),
-        widget::text_input::select_all(search_id()).map(cosmic::Action::App),
-    ])
+/// Focuses the search input and places the cursor at the end without selecting
+/// the existing text.
+fn focus_and_place_cursor_search() -> Task<cosmic::Action<Message>> {
+    focus_search()
+        .chain(widget::text_input::move_cursor_to_end(search_id()).map(cosmic::Action::App))
 }
 
 impl AppModel {
@@ -213,9 +206,9 @@ impl cosmic::Application for AppModel {
             self.core()
                 .watch_config::<Config>(Self::APP_ID)
                 .map(|update| Message::UpdateConfig(update.config)),
-            event::listen_with(|event, status, _id| match event {
-                cosmic::iced::Event::Window(cosmic::iced::window::Event::Focused) => {
-                    Some(Message::FocusSearch)
+            event::listen_with(|event, status, id| match event {
+                cosmic::iced::Event::Window(cosmic::iced::window::Event::Opened { .. }) => {
+                    Some(Message::WindowOpened(id))
                 }
                 cosmic::iced::Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Character(c),
@@ -242,17 +235,15 @@ impl cosmic::Application for AppModel {
             }
             Message::SearchActivateWith(query) => {
                 self.active_view = View::Main;
+                // Only replace when the search input was unfocused; if subsequent
+                // keystrokes still arrive uncaptured, keep appending to them.
                 if self.replace_on_type {
                     self.search_text = query;
                 } else {
                     self.search_text.push_str(&query);
                 }
                 self.replace_on_type = false;
-                return Task::batch([
-                    focus_search(),
-                    widget::text_input::move_cursor_to_end(search_id()).map(cosmic::Action::App),
-                    self.debounce_search(),
-                ]);
+                return focus_and_place_cursor_search().chain(self.debounce_search());
             }
             Message::Search => {
                 self.search_generation = self.search_generation.wrapping_add(1);
@@ -267,10 +258,19 @@ impl cosmic::Application for AppModel {
                 self.search_generation = self.search_generation.wrapping_add(1);
                 self.search_text.clear();
                 self.entries.clear();
+                self.replace_on_type = false;
             }
-            Message::FocusSearch => {
+            Message::SearchFocus => {
+                self.replace_on_type = false;
+            }
+            Message::SearchUnfocus => {
                 self.replace_on_type = true;
-                return focus_and_select_search();
+            }
+            Message::WindowOpened(id) => {
+                if self.popup == Some(id) {
+                    self.replace_on_type = false;
+                    return focus_search();
+                }
             }
             Message::Random => {
                 self.entries = random_words(Some(1)).unwrap_or_default();
@@ -284,6 +284,7 @@ impl cosmic::Application for AppModel {
                 return if let Some(p) = self.popup.take() {
                     cosmic::surface::surface_task(cosmic::surface::action::destroy_popup(p))
                 } else {
+                    self.replace_on_type = false;
                     open_popup()
                 };
             }
@@ -308,16 +309,12 @@ impl cosmic::Application for AppModel {
                 self.config.toggle_bookmark(&word);
                 self.save_config();
                 self.replace_on_type = true;
-                return focus_and_select_search();
             }
             Message::CopyWord(word) => {
                 if let Some(entry) = self.entries.iter().find(|entry| entry.word == word) {
                     self.replace_on_type = true;
-                    return Task::batch([
-                        cosmic::iced::clipboard::write(entry_to_text(entry))
-                            .map(cosmic::Action::App),
-                        focus_and_select_search(),
-                    ]);
+                    return cosmic::iced::clipboard::write(entry_to_text(entry))
+                        .map(cosmic::Action::App);
                 }
             }
             Message::ViewBookmark(word) => {
@@ -447,6 +444,8 @@ impl AppModel {
             widget::search_input(fl!("search"), self.search_text.as_str())
                 .id(search_id())
                 .on_input(Message::SearchInput)
+                .on_focus(Message::SearchFocus)
+                .on_unfocus(Message::SearchUnfocus)
                 .on_submit(|_| Message::Search)
                 .on_clear(Message::SearchClear),
             Space::new().width(spacing.space_xxs),
