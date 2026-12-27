@@ -4,7 +4,7 @@ An English language dictionary applet, perfect for quick access searching for wo
 
 We use [our own fork of the Wordset Dictionary](https://github.com/cappsyco/wordset-dictionary), so please submit any additions or corrections there so we can guarantee these changes make it into the applet.
 
-![A view of the open applet showing the search box, some results and the random link at the bottom.](https://raw.githubusercontent.com/cosmic-utils/cosmic-ext-applet-dict/main/resources/screenshots/screen1.jpg)
+![A view of the open applet showing the search box, some results and the random link at the bottom.](https://raw.githubusercontent.com/cosmic-ext-orbit/cosmic-ext-applet-dict/main/resources/screenshots/screen1.jpg)
 
 ## Flatpak installation
 
@@ -30,7 +30,7 @@ cd cosmic-ext-applet-dict-git && makepkg -si
 You're going to need to make sure you have the ability to compile Rust binaries, along with `git` and `just`
 
 ```sh
-git clone https://github.com/cosmic-utils/cosmic-ext-applet-dict && cd cosmic-ext-applet-dict
+git clone https://github.com/cosmic-ext-orbit/cosmic-ext-applet-dict && cd cosmic-ext-applet-dict
 just build-release
 sudo just install
 ```
@@ -39,4 +39,4 @@ sudo just install
 * [Wordset Dictionary](https://github.com/wordset/wordset-dictionary) - Open source, collaborative dictionary on which this applet is currently based
 * [Book icon used for the logo and applet icon](https://www.svgrepo.com/svg/533406/book) by [Dazzle Ui](https://www.svgrepo.com/author/Dazzle%20UI/)
 * [System76 and their COSMIC desktop environment](https://system76.com/cosmic/)
-* [COSMIC Utilities](https://github.com/cosmic-utils/) - Organization containing third party utilities for COSMIC™
+* [COSMIC Orbit](https://github.com/cosmic-ext-orbit/) - Organization containing third party utilities for COSMIC™
