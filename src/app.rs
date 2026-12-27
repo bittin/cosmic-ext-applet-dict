@@ -14,7 +14,7 @@ use cosmic::iced::{Length, Limits, Subscription, event, keyboard, window::Id};
 use cosmic::prelude::*;
 use cosmic::theme;
 use cosmic::widget::{self, Space, about, about::About, column, container, row, scrollable};
-use cosmic_ext_applet_dict::{Entry, random_words, search_words};
+use cosmic_ext_applet_dict::{Entry, random_words, search_words, suggest_words};
 
 const APP_LOGO: &[u8] = include_bytes!("../resources/icons/hicolor/scalable/apps/logo.svg");
 const STAR_OUTLINE_ICON: &[u8] = include_bytes!("../resources/icons/star-outline-symbolic.svg");
@@ -32,6 +32,7 @@ pub struct AppModel {
     search_generation: u64,
     replace_on_type: bool,
     entries: Vec<Entry>,
+    suggestions: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +44,12 @@ pub enum Message {
     SearchActivateWith(String),
     Search,
     SearchDebounced(u64),
+    SearchCompleted {
+        generation: u64,
+        entries: Vec<Entry>,
+        suggestions: Vec<String>,
+    },
+    SearchSuggestion(String),
     SearchClear,
     SearchFocus,
     SearchUnfocus,
@@ -95,20 +102,47 @@ fn focus_search() -> Task<cosmic::Action<Message>> {
     widget::text_input::focus(search_id()).map(cosmic::Action::App)
 }
 
-/// Focuses the search input and places the cursor at the end without selecting
-/// the existing text.
+// Focuses the search input and places the cursor at the end
 fn focus_and_place_cursor_search() -> Task<cosmic::Action<Message>> {
     focus_search()
         .chain(widget::text_input::move_cursor_to_end(search_id()).map(cosmic::Action::App))
 }
 
 impl AppModel {
-    fn search(&mut self, limit: Option<u8>) {
-        self.entries = if self.search_text.is_empty() {
-            Vec::new()
-        } else {
-            search_words(&self.search_text, limit).unwrap_or_default()
-        };
+    fn search_task(
+        generation: u64,
+        query: String,
+        limit: Option<u8>,
+    ) -> Task<cosmic::Action<Message>> {
+        let suggest = limit.is_none();
+        Task::perform(
+            async move {
+                let entries = if query.is_empty() {
+                    Vec::new()
+                } else {
+                    search_words(&query, limit).unwrap_or_default()
+                };
+
+                let suggestions = if suggest && entries.is_empty() && !query.is_empty() {
+                    suggest_words(&query, None).unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+
+                Message::SearchCompleted {
+                    generation,
+                    entries,
+                    suggestions,
+                }
+            },
+            |message| message,
+        )
+        .map(cosmic::Action::App)
+    }
+
+    fn start_search(&mut self, limit: Option<u8>) -> Task<cosmic::Action<Message>> {
+        self.search_generation = self.search_generation.wrapping_add(1);
+        Self::search_task(self.search_generation, self.search_text.clone(), limit)
     }
 
     fn debounce_search(&mut self) -> Task<cosmic::Action<Message>> {
@@ -231,6 +265,7 @@ impl cosmic::Application for AppModel {
             Message::SearchInput(query) => {
                 self.replace_on_type = false;
                 self.search_text = query;
+                self.suggestions.clear();
                 return self.debounce_search();
             }
             Message::SearchActivateWith(query) => {
@@ -243,21 +278,38 @@ impl cosmic::Application for AppModel {
                     self.search_text.push_str(&query);
                 }
                 self.replace_on_type = false;
+                self.suggestions.clear();
                 return focus_and_place_cursor_search().chain(self.debounce_search());
             }
             Message::Search => {
-                self.search_generation = self.search_generation.wrapping_add(1);
-                self.search(None);
+                return self.start_search(None);
             }
             Message::SearchDebounced(generation) => {
                 if generation == self.search_generation {
-                    self.search(None);
+                    return Self::search_task(generation, self.search_text.clone(), None);
                 }
+            }
+            Message::SearchCompleted {
+                generation,
+                entries,
+                suggestions,
+            } => {
+                if generation == self.search_generation {
+                    self.entries = entries;
+                    self.suggestions = suggestions;
+                }
+            }
+            Message::SearchSuggestion(suggestion) => {
+                self.search_text = suggestion;
+                self.active_view = View::Main;
+                self.suggestions.clear();
+                return self.start_search(Some(1));
             }
             Message::SearchClear => {
                 self.search_generation = self.search_generation.wrapping_add(1);
                 self.search_text.clear();
                 self.entries.clear();
+                self.suggestions.clear();
                 self.replace_on_type = false;
             }
             Message::SearchFocus => {
@@ -274,6 +326,7 @@ impl cosmic::Application for AppModel {
             }
             Message::Random => {
                 self.entries = random_words(Some(1)).unwrap_or_default();
+                self.suggestions.clear();
                 self.search_text = String::new();
                 self.search_generation = self.search_generation.wrapping_add(1);
             }
@@ -320,8 +373,8 @@ impl cosmic::Application for AppModel {
             Message::ViewBookmark(word) => {
                 self.search_text = word;
                 self.active_view = View::Main;
-                self.search_generation = self.search_generation.wrapping_add(1);
-                self.search(Some(1));
+                self.suggestions.clear();
+                return self.start_search(Some(1));
             }
         }
         Task::none()
@@ -376,6 +429,10 @@ impl AppModel {
             view_content = view_content
                 .push(Space::new().height(spacing.space_s))
                 .push(self.entries_view(spacing));
+        } else if !self.suggestions.is_empty() {
+            view_content = view_content
+                .push(Space::new().height(spacing.space_s))
+                .push(self.suggestions_view(spacing));
         }
 
         view_content.into()
@@ -452,6 +509,32 @@ impl AppModel {
             widget::button::icon(widget::icon::from_name("media-playlist-shuffle-symbolic"))
                 .on_press(Message::Random)
         ))
+        .into()
+    }
+
+    fn suggestions_view<'a>(&'a self, spacing: &Spacing) -> Element<'a, Message> {
+        let links: Vec<Element<'a, Message>> = self
+            .suggestions
+            .iter()
+            .map(|suggestion| {
+                widget::button::link(suggestion.clone())
+                    .on_press(Message::SearchSuggestion(suggestion.clone()))
+                    .into()
+            })
+            .collect();
+
+        container(
+            column!(
+                widget::text::body(fl!("did-you-mean")),
+                widget::flex_row(links)
+                    .spacing(spacing.space_xxs)
+                    .width(Length::Fill),
+            )
+            .spacing(spacing.space_xxs),
+        )
+        .width(Length::Fill)
+        .class(theme::Container::Card)
+        .padding([spacing.space_xxs, spacing.space_xs])
         .into()
     }
 
